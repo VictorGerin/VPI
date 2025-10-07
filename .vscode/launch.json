@@ -1,0 +1,29 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "(gdb) Debug Active Verilog Test",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "C:/iverilog/bin/vvp.exe",
+            "args": [
+                // CORRIGIDO: Usa o nome do arquivo aberto para construir o caminho correto
+                "${workspaceFolder}/build/${fileBasenameNoExtension}.vvp"
+            ],
+            // ADICIONADO: Para o depurador na entrada do vvp.exe
+            "stopAtEntry": true,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": true,
+            "MIMode": "gdb",
+            "miDebuggerPath": "gdb.exe",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                }
+            ],
+            "preLaunchTask": "build-for-debug"
+        }
+    ]
+}

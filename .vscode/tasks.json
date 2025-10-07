@@ -1,0 +1,23 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-for-debug",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "compile",
+                // Passa o nome do arquivo de testbench aberto (sem extensão) para o Makefile
+                "TEST=${fileBasenameNoExtension}"
+            ],
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "detail": "Compiles the currently active Verilog testbench for debugging."
+        }
+    ]
+}

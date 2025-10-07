@@ -1,0 +1,11 @@
+# Simulation output and temporary files
+build/
+*.vcd
+*.vvp
+
+# VSCode user settings
+.vscode/settings.json
+
+# Ignore specific artifacts from managed dependencies
+/libs/lib/libregex.a
+/libs/include/re.h
