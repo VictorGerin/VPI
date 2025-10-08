@@ -25,6 +25,10 @@ endif
 # or if the user specified a non-recursive goal (like 'clean' or 'help').
 ifneq ($(override_and_stop), 1)
 
+# --- Simulation Environment ---
+# Select the simulation environment: icarus (default) or questa
+SIM ?= icarus
+
 # --- Directories ---
 RTL_DIR      := rtl
 SIM_TB_DIR   := sim/testbenches
@@ -65,13 +69,19 @@ $(MANAGED_REGEX_LIB_DEST):
 	@$(MAKE) -C $(TINY_REGEX_DIR) clean
 
 # --- Tools ---
+C_COMPILER   := gcc
+ifeq ($(SIM),icarus)
 COMPILER     := iverilog
 SIMULATOR    := vvp
 WAVE_VIEWER  := gtkwave
-C_COMPILER   := gcc
-
-# --- Icarus Verilog Installation Path ---
 ICARUS_PATH  := C:/iverilog
+else ifeq ($(SIM),questa)
+QUESTA_PATH  ?= C:/intelFPGA_lite/24.1std/questa_fse
+VLIB         := $(QUESTA_PATH)/win64/vlib
+VLOG         := $(QUESTA_PATH)/win64/vlog
+VSIM         := $(QUESTA_PATH)/win64/vsim
+WAVE_VIEWER  := $(VSIM) -gui
+endif
 
 # --- Recursive Wildcard Function ---
 # Usage: $(call rwildcard, <path>, <pattern>)
@@ -79,15 +89,11 @@ rwildcard = $(wildcard $1$2) $(foreach d,$(wildcard $1*),$(call rwildcard,$d/,$2
 
 # --- Source Files ---
 RTL_SOURCES   := $(call rwildcard,$(RTL_DIR)/,*.v) $(call rwildcard,$(RTL_DIR)/,*.sv)
-VERILOG_INCLUDE_PATHS := -I$(RTL_DIR)/RISC_V/sva
-VERILOG_FLAGS := -g2009 -gassertions
+VERILOG_INCLUDE_PATHS := 
+VERILOG_FLAGS := 
 
 VPI_SHARED_SOURCES := $(wildcard $(VPI_LIB_SOURCE_DIR)/*.c)
 VPI_MAIN_SOURCES   := $(wildcard $(VPI_SRC_DIR)/*.c)
-
-# --- Generated VPI Modules and Flags ---
-VPI_MODULES   := $(patsubst $(VPI_SRC_DIR)/%.c, $(BUILD_DIR)/%.vpi, $(VPI_MAIN_SOURCES))
-VPI_FLAGS     := $(patsubst %, -m %, $(VPI_MODULES))
 
 # --- Simulation Variables ---
 ifeq ($(TEST),)
@@ -121,38 +127,108 @@ else
   TB_FILE := $(TB_BASE_NAME)$(TEST_EXT)
 endif
 
-VVP_FILE := $(BUILD_DIR)/$(TB_BASE_NAME).vvp
-WAVE_FILE := $(BUILD_DIR)/wave_$(TEST_NAME).vcd
+VPI_ALL_SOURCES    := $(VPI_MAIN_SOURCES) $(VPI_SHARED_SOURCES)
 
-# --- Main Targets (for recursive make) ---
-.PHONY: run compile view wave
+# --- VPI and Simulation Target Definitions (PARAMETRIZED) ---
+VPI_MODULE_BASENAME := $(BUILD_DIR)/$(TB_BASE_NAME)_vpi
+
+ifeq ($(SIM),icarus)
+  # --- Icarus Verilog Config ---
+  VPI_MODULE_FILE   := $(VPI_MODULE_BASENAME).vpi
+  VPI_FLAGS         := -m$(VPI_MODULE_FILE)
+  VPI_INCLUDE_FLAGS := -I$(ICARUS_PATH)/include/iverilog
+  VPI_LIB_FLAGS     := -L$(ICARUS_PATH)/lib -lvpi
+else ifeq ($(SIM),questa)
+  # --- QuestaSim Config ---
+  VPI_MODULE_FILE   := $(VPI_MODULE_BASENAME).dll
+  VPI_FLAGS         := -pli $(CURDIR)/$(VPI_MODULE_FILE)
+  VPI_INCLUDE_FLAGS := -I$(QUESTA_PATH)/include
+  VPI_LIB_FLAGS     := -L"$(QUESTA_PATH)/win64" -lmtipli -Wl,--export-all-symbols
+endif
+
+# --- Definição dos Alvos de Compilação (PARAMETRIZADO) ---
+VVP_FILE      := $(BUILD_DIR)/$(TB_BASE_NAME).vvp
+WAVE_FILE     := $(BUILD_DIR)/wave_$(TEST_NAME).vcd
+QUESTA_WAVE_FILE := $(BUILD_DIR)/wave_$(TEST_NAME).wlf
+QUESTA_WORK_DIR  := $(BUILD_DIR)/work
+
+ifeq ($(SIM),icarus)
+  COMPILE_TARGET := $(VVP_FILE)
+else ifeq ($(SIM),questa)
+  # O alvo para Questa é um arquivo de controle (sentinel file)
+  COMPILE_TARGET := $(BUILD_DIR)/.questa_compiled
+endif
+
+
+# --- Alvos Principais (Main Targets) ---
+.PHONY: run compile view wave vpi
 .DEFAULT_GOAL := run
 
-run: $(VVP_FILE)
-	@echo "--- Running simulation for $(TEST)..."
+vpi: $(VPI_MODULE_FILE)
+	@echo "VPI module built successfully: $(VPI_MODULE_FILE)"
+
+run: $(COMPILE_TARGET)
+ifeq ($(SIM),icarus)
+	@echo "--- Running simulation for $(TEST) with Icarus Verilog..."
 	@$(SIMULATOR) -M$(BUILD_DIR) $< +WAVEFORM=$(WAVE_FILE)
+else ifeq ($(SIM),questa)
+	@echo "--- Running simulation for $(TEST) with QuestaSim..."
+	$(VSIM) -c -work $(QUESTA_WORK_DIR) -do "transcript file $(BUILD_DIR)/transcript.log; run -all; quit" $(TB_BASE_NAME) $(VPI_FLAGS); rm -f transcript
+endif
 
-compile: $(VVP_FILE)
-	@echo "Compilation of Verilog successful for $(TEST)."
+compile: $(COMPILE_TARGET)
+	@echo "Compilation successful for $(TEST) with $(SIM)."
 
-view: run wave
+view: $(COMPILE_TARGET)
+ifeq ($(SIM),icarus)
+	@$(MAKE) run
+	@$(MAKE) wave
+else ifeq ($(SIM),questa)
+	@echo "--- Opening simulation in GUI mode for $(TEST) with QuestaSim..."
+	$(VSIM) -gui -work $(QUESTA_WORK_DIR) -do "transcript file $(BUILD_DIR)/transcript_gui.log; add wave -r /*; run 1ms" $(TB_BASE_NAME) $(VPI_FLAGS); rm -f transcript
+endif
 
 wave:
+ifeq ($(SIM),icarus)
 	@echo "Opening waveform: $(WAVE_FILE)"
-	$(WAVE_VIEWER) $(WAVE_FILE)
+	@$(WAVE_VIEWER) $(WAVE_FILE)
+else ifeq ($(SIM),questa)
+	@echo "--- Opening waveform in QuestaSim GUI..."
+	@$(WAVE_VIEWER) -view $(QUESTA_WAVE_FILE)
+endif
 
-# --- VPI Debug Flags ---
-VPI_DEBUG_FLAGS := -g
 
-# --- Build Rules ---
-$(VVP_FILE): $(VPI_MODULES) $(SIM_TB_DIR)/$(TB_FILE) $(RTL_SOURCES)
-	@echo "--- Compiling Verilog for testbench: $(TEST)..."
+# --- Regras de Compilação do Verilog (Build Rules) ---
+
+# Regra para Icarus
+ifeq ($(SIM),icarus)
+$(COMPILE_TARGET): $(VPI_MODULE_FILE) $(SIM_TB_DIR)/$(TB_FILE) $(RTL_SOURCES)
+	@echo "--- Compiling Verilog for testbench: $(TEST) (Icarus)..."
 	@$(COMPILER) -o $@ $(VERILOG_FLAGS) $(VPI_FLAGS) $(VERILOG_INCLUDE_PATHS) $(SIM_TB_DIR)/$(TB_FILE) $(RTL_SOURCES)
+endif
 
-$(BUILD_DIR)/%.vpi: $(VPI_SRC_DIR)/%.c $(VPI_SHARED_SOURCES)
-	@echo "Building VPI module for '$*' with debug flags: $(VPI_DEBUG_FLAGS)..."
+# Regra para Questa
+ifeq ($(SIM),questa)
+$(COMPILE_TARGET): $(VPI_MODULE_FILE) $(SIM_TB_DIR)/$(TB_FILE) $(RTL_SOURCES)
+	@echo "--- Cleaning and preparing QuestaSim work library..."
+	@rm -rf $(QUESTA_WORK_DIR)
 	@mkdir -p $(BUILD_DIR)
-	$(C_COMPILER) $(VPI_DEBUG_FLAGS) -shared -o $@ $< $(VPI_SHARED_SOURCES) -I$(VPI_LIB_HEADER_DIR) $(LIBEXT_INCLUDE_FLAG) -I$(ICARUS_PATH)/include/iverilog -L$(ICARUS_PATH)/lib $(LIBEXT_FLAGS) -lvpi
+	@echo "--- Compiling Verilog for testbench: $(TEST) (Questa)..."
+	@$(VLIB) $(QUESTA_WORK_DIR)
+	@$(VLOG) -work $(QUESTA_WORK_DIR) $(VERILOG_FLAGS) $(VERILOG_INCLUDE_PATHS) \
+		+define+WAVEFORM_FILE="\"$(QUESTA_WAVE_FILE)\"" \
+		$(SIM_TB_DIR)/$(TB_FILE) $(RTL_SOURCES)
+	@touch $@
+endif
+
+# --- Unified VPI Build Rule ---
+$(VPI_MODULE_FILE): $(VPI_ALL_SOURCES)
+	@echo "Building single VPI module for $(SIM): $@"
+	@mkdir -p $(BUILD_DIR)
+	$(C_COMPILER) -m64 $(VPI_DEBUG_FLAGS) -shared -o $@ $(VPI_ALL_SOURCES) \
+		-I$(VPI_LIB_HEADER_DIR) $(LIBEXT_INCLUDE_FLAG) \
+		$(VPI_INCLUDE_FLAGS) \
+		$(LIBEXT_FLAGS) $(VPI_LIB_FLAGS)
 
 # --- Housekeeping ---
 .PHONY: all clean help
